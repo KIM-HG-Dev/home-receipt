@@ -1,4 +1,4 @@
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel, type ThinkingConfig } from "@google/genai";
 import type { CategoryRule, ReceiptData, ReceiptItem } from "./types";
 
 interface RawParsedItem {
@@ -226,19 +226,48 @@ const TEN_PERCENT_CATEGORIES = new Set([
 
 const FALLBACK_MODELS = [
   "gemini-3.8-flash",
-  "gemini-3.6-flash",
   "gemini-3.5-flash-lite",
   "gemini-2.5-flash",
 ];
 
+const PER_MODEL_TIMEOUT_MS = 15_000;
+
+function getThinkingConfigForModel(modelId: string): ThinkingConfig | undefined {
+  const id = modelId.toLowerCase();
+  if (id.startsWith("gemini-3") || id.startsWith("gemini-4")) {
+    return { thinkingLevel: ThinkingLevel.LOW };
+  }
+  if (id.startsWith("gemini-2.5")) {
+    return { thinkingBudget: 0 };
+  }
+  return undefined;
+}
+
 function isModelNotFoundError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
-  return msg.includes("404") || msg.includes("NOT_FOUND") || msg.includes("not found");
+  return (
+    msg.includes("404") ||
+    msg.includes("NOT_FOUND") ||
+    msg.includes("not found")
+  );
+}
+
+function isTimeoutError(err: unknown): boolean {
+  if (err instanceof Error && err.name === "AbortError") return true;
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes("aborted") ||
+    msg.includes("AbortError") ||
+    msg.includes("timeout") ||
+    msg.includes("TIMEOUT") ||
+    msg.includes("DEADLINE_EXCEEDED")
+  );
 }
 
 function isRetryableGeminiError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
   return (
+    isTimeoutError(err) ||
     msg.includes("503") ||
     msg.includes("UNAVAILABLE") ||
     msg.includes("overloaded") ||
@@ -249,6 +278,9 @@ function isRetryableGeminiError(err: unknown): boolean {
 }
 
 function formatGeminiError(err: unknown): string {
+  if (isTimeoutError(err)) {
+    return "応答タイムアウト (15秒超過)";
+  }
   const raw = err instanceof Error ? err.message : String(err);
   try {
     const parsed = JSON.parse(raw) as {
@@ -264,6 +296,48 @@ function formatGeminiError(err: unknown): string {
   return raw;
 }
 
+async function generateOnceWithTimeout(params: {
+  ai: GoogleGenAI;
+  model: string;
+  base64Image: string;
+  mimeType: string;
+  prompt: string;
+  thinkingConfig?: ThinkingConfig;
+}): Promise<string> {
+  const { ai, model, base64Image, mimeType, prompt, thinkingConfig } = params;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PER_MODEL_TIMEOUT_MS);
+
+  try {
+    const response = await ai.models.generateContent({
+      model,
+      contents: [
+        {
+          inlineData: {
+            mimeType: mimeType || "image/jpeg",
+            data: base64Image,
+          },
+        },
+        { text: prompt },
+      ],
+      config: {
+        responseMimeType: "application/json",
+        temperature: 0.1,
+        ...(thinkingConfig ? { thinkingConfig } : {}),
+        abortSignal: controller.signal,
+      },
+    });
+
+    const text = response.text || "";
+    if (!text.trim()) {
+      throw new Error("Gemini API から応答テキストを取得できませんでした。");
+    }
+    return text;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function callGeminiWithRetryAndFallback(params: {
   ai: GoogleGenAI;
   primaryModel: string;
@@ -273,62 +347,61 @@ async function callGeminiWithRetryAndFallback(params: {
 }): Promise<{ text: string; usedModel: string }> {
   const { ai, primaryModel, base64Image, mimeType, prompt } = params;
 
-  // Build ordered candidate list: primary model first, then fallback Flash models
+  // Keep candidate list concise (max 3 models) so total worst-case stays well under 60s
   const candidates = [
     primaryModel,
     ...FALLBACK_MODELS.filter((m) => m !== primaryModel),
-  ];
+  ].slice(0, 3);
 
   let lastError: unknown = null;
 
-  for (let cIdx = 0; cIdx < candidates.length; cIdx++) {
-    const currentModel = candidates[cIdx];
-    const maxAttempts = cIdx === 0 ? 2 : 1;
-
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      try {
-        const response = await ai.models.generateContent({
-          model: currentModel,
-          contents: [
-            {
-              inlineData: {
-                mimeType: mimeType || "image/jpeg",
-                data: base64Image,
-              },
-            },
-            { text: prompt },
-          ],
-          config: {
-            responseMimeType: "application/json",
-            temperature: 0.1,
-          },
-        });
-
-        const text = response.text || "";
-        if (!text.trim()) {
-          throw new Error("Gemini API から応答テキストを取得できませんでした。");
-        }
-        return { text, usedModel: currentModel };
-      } catch (err) {
-        lastError = err;
-        const retryable = isRetryableGeminiError(err);
-        const notFound = isModelNotFoundError(err);
-        if (!retryable && !notFound) {
-          throw new Error(formatGeminiError(err));
-        }
-        if (notFound) {
-          // Move immediately to next fallback model without retrying same model
-          break;
-        }
-        if (attempt < maxAttempts) {
-          await new Promise((r) => setTimeout(r, 1200 * attempt));
+  for (const currentModel of candidates) {
+    const thinkingConfig = getThinkingConfigForModel(currentModel);
+    try {
+      const text = await generateOnceWithTimeout({
+        ai,
+        model: currentModel,
+        base64Image,
+        mimeType,
+        prompt,
+        thinkingConfig,
+      });
+      return { text, usedModel: currentModel };
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      // If a model rejects thinkingConfig with 400 INVALID_ARGUMENT, retry once without thinkingConfig
+      if (
+        thinkingConfig &&
+        (errMsg.includes("thinking") || errMsg.includes("INVALID_ARGUMENT"))
+      ) {
+        try {
+          const text = await generateOnceWithTimeout({
+            ai,
+            model: currentModel,
+            base64Image,
+            mimeType,
+            prompt,
+          });
+          return { text, usedModel: currentModel };
+        } catch (retryErr) {
+          lastError = retryErr;
+          if (!isRetryableGeminiError(retryErr) && !isModelNotFoundError(retryErr)) {
+            throw new Error(formatGeminiError(retryErr));
+          }
+          continue;
         }
       }
+
+      lastError = err;
+      if (!isRetryableGeminiError(err) && !isModelNotFoundError(err)) {
+        throw new Error(formatGeminiError(err));
+      }
+      // On 503 / 429 / 404 / timeout, immediately advance to next faster fallback model
     }
   }
 
   throw new Error(
-    `Gemini API サーバーが混雑しています（503）。少し時間を置いて再試行してください。詳細: ${formatGeminiError(lastError)}`
+    `Gemini API サーバーが混雑しているかタイムアウトしました。少し時間を置いて再試行してください。詳細: ${formatGeminiError(lastError)}`
   );
 }
 

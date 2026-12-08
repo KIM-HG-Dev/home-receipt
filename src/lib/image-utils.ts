@@ -1,6 +1,6 @@
 export async function optimizeReceiptImage(
   file: File,
-  maxSide = 1600
+  maxSide = 1280
 ): Promise<File> {
   // Skip non-standard formats (e.g. HEIC) that canvas may not decode on desktop browsers
   const lowerName = file.name.toLowerCase();
@@ -21,8 +21,8 @@ export async function optimizeReceiptImage(
       const { naturalWidth: w, naturalHeight: h } = img;
       if (!w || !h) return file;
 
-      // If already compact and under 1.2MB, send as-is
-      if (Math.max(w, h) <= maxSide && file.size <= 1_200_000) {
+      // If already compact and under 600KB, send as-is
+      if (Math.max(w, h) <= maxSide && file.size <= 600_000) {
         return file;
       }
 
@@ -41,7 +41,7 @@ export async function optimizeReceiptImage(
       ctx.drawImage(img, 0, 0, targetW, targetH);
 
       const blob = await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob(resolve, "image/jpeg", 0.88)
+        canvas.toBlob(resolve, "image/jpeg", 0.84)
       );
       if (!blob) return file;
 
