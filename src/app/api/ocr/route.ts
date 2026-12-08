@@ -4,6 +4,7 @@ import {
   addHistory,
   getGeminiApiKey,
   loadConfig,
+  normalizeModelId,
   saveConfig,
 } from "@/lib/config";
 import { extractReceiptWithGemini } from "@/lib/gemini-ocr";
@@ -50,10 +51,11 @@ export async function POST(req: NextRequest) {
     const mimeType = file.type || "image/jpeg";
 
     const cfg = loadConfig();
-    const modelId =
+    const modelId = normalizeModelId(
       typeof overrideModel === "string" && overrideModel.trim()
-        ? overrideModel.trim()
-        : cfg.model_id || "gemini-2.5-flash";
+        ? overrideModel
+        : cfg.model_id
+    );
 
     const receipt = await extractReceiptWithGemini({
       apiKey,

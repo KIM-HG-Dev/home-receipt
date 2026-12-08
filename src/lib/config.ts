@@ -1,6 +1,7 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { isAuthEnabled } from "./auth";
 import type {
   AppConfig,
   CategoryRule,
@@ -15,24 +16,29 @@ const DATA_DIR = path.join(process.cwd(), "data");
 const CONFIG_FILE = path.join(DATA_DIR, "config.json");
 const HISTORY_FILE = path.join(DATA_DIR, "history.json");
 
+export const DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen";
+
 export const AVAILABLE_MODELS: ModelOption[] = [
   {
-    id: "gemini-2.5-flash",
-    name: "Gemini 2.5 Flash (推奨 - 高速・高精度・コスパ最強)",
+    id: "gemini-4-hydrogen",
+    name: "Gemini 4 Hydrogen (推奨 - 高速・高効率・無料枠あり)",
   },
   {
-    id: "gemini-2.5-pro",
-    name: "Gemini 2.5 Pro (高性能 - 複雑なレシート・超高精度認識)",
+    id: "gemini-4-neon",
+    name: "Gemini 4 Neon (中上位 - 精度とコスト効率の両立)",
   },
   {
-    id: "gemini-2.5-flash-lite",
-    name: "Gemini 2.5 Flash-Lite (超高速・軽量モデル)",
-  },
-  {
-    id: "gemini-2.0-flash",
-    name: "Gemini 2.0 Flash (安定版マルチモーダルモデル)",
+    id: "gemini-4-carbon",
+    name: "Gemini 4 Carbon (最上位 - 最高精度の推論・複雑レシート向け)",
   },
 ];
+
+const ALLOWED_MODEL_IDS = new Set(AVAILABLE_MODELS.map((m) => m.id));
+
+export function normalizeModelId(modelId?: string): string {
+  const trimmed = (modelId || "").trim();
+  return ALLOWED_MODEL_IDS.has(trimmed) ? trimmed : DEFAULT_GEMINI_MODEL;
+}
 
 export const DEFAULT_CATEGORIES: string[] = [
   "食費 - 食事・外食",
@@ -153,7 +159,7 @@ function getEnvDefaultConfig(): AppConfig {
     notion_parent_page_id: (process.env.NOTION_PARENT_PAGE_ID || "").trim(),
     notion_database_id: (process.env.NOTION_DATABASE_ID || "").trim(),
     monthly_databases: {},
-    model_id: (process.env.GEMINI_MODEL || "gemini-2.5-flash").trim(),
+    model_id: normalizeModelId(process.env.GEMINI_MODEL),
     available_models: AVAILABLE_MODELS,
     categories: [...DEFAULT_CATEGORIES],
     category_rules: DEFAULT_CATEGORY_RULES.map((r) => ({ ...r })),
@@ -189,6 +195,7 @@ export function loadConfig(): AppConfig {
       saved.notion_database_id !== undefined
         ? saved.notion_database_id
         : base.notion_database_id,
+    model_id: normalizeModelId(saved.model_id || base.model_id),
     available_models: AVAILABLE_MODELS,
     notion_property_map: {
       ...DEFAULT_PROPERTY_MAP,
@@ -202,6 +209,7 @@ export function saveConfig(updates: Partial<AppConfig>): AppConfig {
   const next: AppConfig = {
     ...current,
     ...updates,
+    model_id: normalizeModelId(updates.model_id || current.model_id),
     available_models: AVAILABLE_MODELS,
   };
 
@@ -252,6 +260,7 @@ export function toPublicConfig(cfg: AppConfig): PublicAppConfig {
     notion_token_from_env: isFromEnv,
     notion_token_configured: hasToken,
     gemini_api_key_configured: Boolean(getGeminiApiKey()),
+    auth_enabled: isAuthEnabled(),
   };
 }
 

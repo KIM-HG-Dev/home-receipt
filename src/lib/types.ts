@@ -67,6 +67,7 @@ export interface PublicAppConfig extends Omit<AppConfig, "notion_token"> {
   notion_token_from_env: boolean;
   notion_token_configured: boolean;
   gemini_api_key_configured: boolean;
+  auth_enabled: boolean;
 }
 
 export interface NotionCreatedPage {

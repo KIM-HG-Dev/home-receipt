@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isAuthEnabled } from "@/lib/auth";
 import { getGeminiApiKey, getLocalIp, loadConfig } from "@/lib/config";
 
 export const runtime = "nodejs";
@@ -18,5 +19,6 @@ export async function GET() {
     gemini_configured: hasGeminiKey,
     configured_model_id: cfg.model_id,
     notion_configured: Boolean(cfg.notion_token && hasNotionTarget),
+    auth_enabled: isAuthEnabled(),
   });
 }

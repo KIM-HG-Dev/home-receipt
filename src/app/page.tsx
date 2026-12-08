@@ -11,6 +11,7 @@ import {
   History,
   KeyRound,
   Loader2,
+  LogOut,
   Plus,
   QrCode,
   Receipt,
@@ -506,6 +507,14 @@ export default function HomeReceiptApp() {
     }
   };
 
+  const handleLogout = async () => {
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } finally {
+      window.location.href = "/login";
+    }
+  };
+
   const mobileConnectUrl =
     typeof window !== "undefined" &&
     window.location.hostname !== "localhost" &&
@@ -579,6 +588,18 @@ export default function HomeReceiptApp() {
               <Database className="w-3.5 h-3.5 shrink-0" />
               {notionReady ? "Notion連携済" : "Notion未設定"}
             </button>
+
+            {config?.auth_enabled && (
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full bg-slate-900 hover:bg-rose-500/15 text-slate-300 hover:text-rose-300 border border-slate-700 hover:border-rose-500/40 font-medium transition cursor-pointer"
+                title="ログアウト"
+              >
+                <LogOut className="w-3.5 h-3.5 shrink-0" />
+                ログアウト
+              </button>
+            )}
           </div>
         </div>
 
