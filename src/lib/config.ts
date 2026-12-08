@@ -16,28 +16,34 @@ const DATA_DIR = path.join(process.cwd(), "data");
 const CONFIG_FILE = path.join(DATA_DIR, "config.json");
 const HISTORY_FILE = path.join(DATA_DIR, "history.json");
 
-export const DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen";
+export const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
 
 export const AVAILABLE_MODELS: ModelOption[] = [
   {
+    id: "gemini-3.8-flash",
+    name: "Gemini 3.8 Flash (推奨 - 高速・高精度・無料枠対応)",
+  },
+  {
+    id: "gemini-3.6-flash",
+    name: "Gemini 3.6 Flash (安定版 Flash モデル)",
+  },
+  {
+    id: "gemini-3.5-flash-lite",
+    name: "Gemini 3.5 Flash-Lite (超高速・軽量モデル)",
+  },
+  {
+    id: "gemini-2.5-flash",
+    name: "Gemini 2.5 Flash (互換モデル)",
+  },
+  {
     id: "gemini-4-hydrogen",
-    name: "Gemini 4 Hydrogen (推奨 - 高速・高効率・無料枠あり)",
-  },
-  {
-    id: "gemini-4-neon",
-    name: "Gemini 4 Neon (中上位 - 精度とコスト効率の両立)",
-  },
-  {
-    id: "gemini-4-carbon",
-    name: "Gemini 4 Carbon (最上位 - 最高精度の推論・複雑レシート向け)",
+    name: "Gemini 4 Hydrogen (高効率・上位モデル)",
   },
 ];
 
-const ALLOWED_MODEL_IDS = new Set(AVAILABLE_MODELS.map((m) => m.id));
-
 export function normalizeModelId(modelId?: string): string {
   const trimmed = (modelId || "").trim();
-  return ALLOWED_MODEL_IDS.has(trimmed) ? trimmed : DEFAULT_GEMINI_MODEL;
+  return trimmed || DEFAULT_GEMINI_MODEL;
 }
 
 export const DEFAULT_CATEGORIES: string[] = [

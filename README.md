@@ -4,7 +4,7 @@
 
 ## 주요 기능
 - **사진 업로드 / 스마트폰 촬영 / 드래그&드롭 / 클립보드 붙여넣기(`Ctrl+V`)** 지원
-- **Gemini 4 API 기반 일본 영수증 정밀 OCR** (`gemini-4-hydrogen` 기본, 설정에서 `gemini-4-neon` · `gemini-4-carbon` 변경 가능)
+- **Gemini API 기반 일본 영수증 정밀 OCR** (`gemini-3.8-flash` 기본, 설정에서 모델 변경 가능)
   - 내세(`内税`) / 외세(`外税`) 8%·10% 자동 판별 및 세금 포함 금액 자동 환산
   - 묶음 할인(`まとめ売り値引`) 중복 품목 제거 및 할인 내역 비고 자동 기록
   - 키워드 기반 카테고리 자동 분류 규칙 + 웹 UI에서 규칙 추가/삭제
@@ -23,7 +23,7 @@
 APP_PASSWORD=본인만_아는_비밀번호
 
 GEMINI_API_KEY=여기에_발급받은_Gemini_API_키_입력
-GEMINI_MODEL=gemini-4-hydrogen
+GEMINI_MODEL=gemini-3.8-flash
 
 NOTION_TOKEN=ntn_...
 NOTION_MODE=monthly_page

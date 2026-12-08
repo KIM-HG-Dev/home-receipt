@@ -3,11 +3,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import {
-  AlertCircle,
   Camera,
-  CheckCircle2,
   Database,
-  ExternalLink,
   History,
   KeyRound,
   Loader2,
@@ -24,6 +21,11 @@ import {
 } from "lucide-react";
 import { HistoryTab } from "@/components/HistoryTab";
 import { SettingsTab } from "@/components/SettingsTab";
+import {
+  ToastContainer,
+  type ToastItem,
+  type ToastType,
+} from "@/components/ToastContainer";
 import {
   generateSampleReceiptFile,
   optimizeReceiptImage,
@@ -57,17 +59,61 @@ export default function HomeReceiptApp() {
   const [autoSaveNotion, setAutoSaveNotion] = useState<boolean>(false);
   const [receipt, setReceipt] = useState<ReceiptData | null>(null);
 
-  // Feedback states
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
-  const [savedNotionUrl, setSavedNotionUrl] = useState<string | null>(null);
+  // Toast & UI states
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [showQrModal, setShowQrModal] = useState<boolean>(false);
+  const toastTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
+    new Map()
+  );
 
   // Notion states
   const [isSavingNotion, setIsSavingNotion] = useState<boolean>(false);
   const [isTestingNotion, setIsTestingNotion] = useState<boolean>(false);
-  const [notionStatusMsg, setNotionStatusMsg] = useState<string | null>(null);
-  const [notionTestedUrl, setNotionTestedUrl] = useState<string | null>(null);
+
+  const dismissToast = useCallback((id: string) => {
+    const timer = toastTimersRef.current.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      toastTimersRef.current.delete(id);
+    }
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const showToast = useCallback(
+    (
+      type: ToastType,
+      message: string,
+      options?: { actionLabel?: string; actionHref?: string; durationMs?: number }
+    ) => {
+      const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const item: ToastItem = {
+        id,
+        type,
+        message,
+        actionLabel: options?.actionLabel,
+        actionHref: options?.actionHref,
+      };
+      setToasts((prev) => [...prev.slice(-3), item]);
+
+      const duration =
+        options?.durationMs ??
+        (options?.actionHref ? 8000 : type === "error" ? 6500 : 4500);
+      const timer = setTimeout(() => {
+        toastTimersRef.current.delete(id);
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, duration);
+      toastTimersRef.current.set(id, timer);
+    },
+    []
+  );
+
+  useEffect(() => {
+    const timers = toastTimersRef.current;
+    return () => {
+      timers.forEach((timer) => clearTimeout(timer));
+      timers.clear();
+    };
+  }, []);
 
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -134,18 +180,28 @@ export default function HomeReceiptApp() {
     };
   }, [previewUrl]);
 
+  const resetScanState = useCallback(() => {
+    setSelectedFile(null);
+    setPreviewUrl((prev) => {
+      if (prev && prev.startsWith("blob:")) {
+        URL.revokeObjectURL(prev);
+      }
+      return null;
+    });
+    setReceipt(null);
+    if (cameraInputRef.current) cameraInputRef.current.value = "";
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  }, []);
+
   const handleRunOCR = useCallback(
     async (fileToAnalyze?: File) => {
       const targetFile = fileToAnalyze || selectedFile;
       if (!targetFile) {
-        setErrorMsg("先にレシートの写真を撮影するか選択してください。");
+        showToast("error", "先にレシートの写真を撮影するか選択してください。");
         return;
       }
 
       setIsAnalyzing(true);
-      setErrorMsg(null);
-      setSuccessMsg(null);
-      setSavedNotionUrl(null);
 
       try {
         const optimizedFile = await optimizeReceiptImage(targetFile);
@@ -167,39 +223,53 @@ export default function HomeReceiptApp() {
           );
         }
 
-        setReceipt(data.receipt);
-
         if (data.notion_result?.ok) {
-          setSuccessMsg(
-            `レシート解析＆Notion家計簿（${data.notion_result.database_title || "Notion"} · ${data.notion_result.created_count}行）への自動記録が完了しました！`
-          );
-          setSavedNotionUrl(
+          resetScanState();
+          const notionUrl =
             data.notion_result.database_url ||
-              data.notion_result.pages?.[0]?.url ||
-              null
+            data.notion_result.pages?.[0]?.url ||
+            undefined;
+          showToast(
+            "success",
+            `レシート解析＆Notion家計簿（${data.notion_result.database_title || "Notion"} · ${data.notion_result.created_count}行）への自動記録が完了しました！`,
+            notionUrl
+              ? { actionLabel: "Notionで開く", actionHref: notionUrl }
+              : undefined
           );
           fetchInitialData();
         } else if (data.notion_result && !data.notion_result.ok) {
-          setSuccessMsg(
+          setReceipt(data.receipt);
+          showToast(
+            "info",
             `レシート解析完了！（${data.receipt.items.length}品目 · ${data.receipt.elapsed_seconds}秒）`
           );
-          setErrorMsg(
+          showToast(
+            "error",
             `Notion自動保存に失敗しました: ${data.notion_result.error || "設定を確認してください"}`
           );
         } else {
-          setSuccessMsg(
+          setReceipt(data.receipt);
+          showToast(
+            "success",
             `Gemini解析完了！（${data.receipt.items.length}品目抽出 · ${data.receipt.elapsed_seconds}秒）内容を確認してNotionへ保存してください。`
           );
         }
       } catch (err) {
         const message =
           err instanceof Error ? err.message : "OCR解析に失敗しました。";
-        setErrorMsg(message);
+        showToast("error", message);
       } finally {
         setIsAnalyzing(false);
       }
     },
-    [selectedFile, autoSaveNotion, config?.model_id, fetchInitialData]
+    [
+      selectedFile,
+      autoSaveNotion,
+      config?.model_id,
+      fetchInitialData,
+      resetScanState,
+      showToast,
+    ]
   );
 
   const handleSelectFile = useCallback(
@@ -210,9 +280,6 @@ export default function HomeReceiptApp() {
       const url = URL.createObjectURL(file);
       setSelectedFile(file);
       setPreviewUrl(url);
-      setErrorMsg(null);
-      setSuccessMsg(null);
-      setSavedNotionUrl(null);
       setActiveTab("scan");
 
       if (autoAnalyzeOnUpload) {
@@ -261,8 +328,6 @@ export default function HomeReceiptApp() {
   };
 
   const handleGenerateSample = async () => {
-    setErrorMsg(null);
-    setSuccessMsg(null);
     try {
       const sampleFile = await generateSampleReceiptFile();
       if (previewUrl && previewUrl.startsWith("blob:")) {
@@ -270,11 +335,12 @@ export default function HomeReceiptApp() {
       }
       setSelectedFile(sampleFile);
       setPreviewUrl(URL.createObjectURL(sampleFile));
-      setSuccessMsg(
+      showToast(
+        "info",
         "テスト用の日本語レシート画像を生成しました。「Gemini AIでレシート解析」を押してください！"
       );
     } catch {
-      setErrorMsg("サンプルレシートの生成に失敗しました。");
+      showToast("error", "サンプルレシートの生成に失敗しました。");
     }
   };
 
@@ -346,7 +412,8 @@ export default function HomeReceiptApp() {
       Boolean(config.notion_token.trim()) || config.notion_token_configured;
 
     if (!hasToken || !hasTarget) {
-      setErrorMsg(
+      showToast(
+        "error",
         isMonthly
           ? "Notion連携設定（Tokenおよび親ページID）が必要です。[設定]タブまたは .env を確認してください。"
           : "Notion連携設定（TokenおよびDatabase ID）が必要です。[設定]タブまたは .env を確認してください。"
@@ -356,9 +423,6 @@ export default function HomeReceiptApp() {
     }
 
     setIsSavingNotion(true);
-    setErrorMsg(null);
-    setSuccessMsg(null);
-    setSavedNotionUrl(null);
 
     try {
       const res = await fetch("/api/notion/save", {
@@ -391,19 +455,23 @@ export default function HomeReceiptApp() {
         ? " ✨該当月のDBを新規作成しました！"
         : "";
 
-      setSuccessMsg(
-        `${dbTitle}${parentTitle} に合計 ${data.notion_result.created_count} 件の品目行を記録しました！${newDbNotice}`
-      );
-      setSavedNotionUrl(
+      resetScanState();
+      const notionUrl =
         data.notion_result.database_url ||
-          data.notion_result.pages?.[0]?.url ||
-          null
+        data.notion_result.pages?.[0]?.url ||
+        undefined;
+      showToast(
+        "success",
+        `${dbTitle}${parentTitle} に合計 ${data.notion_result.created_count} 件の品目行を記録しました！${newDbNotice}`,
+        notionUrl
+          ? { actionLabel: "Notionで開く", actionHref: notionUrl }
+          : undefined
       );
       fetchInitialData();
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "Notion保存中にエラーが発生しました";
-      setErrorMsg(message);
+      showToast("error", message);
     } finally {
       setIsSavingNotion(false);
     }
@@ -421,13 +489,13 @@ export default function HomeReceiptApp() {
       const data = await safeParseJson(res);
       if (data.ok) {
         setConfig(data.config);
-        setSuccessMsg("設定を保存しました。");
+        showToast("success", "設定を保存しました。");
         fetchNotionTargets();
       } else {
-        setErrorMsg(data.error || "設定の保存に失敗しました。");
+        showToast("error", data.error || "設定の保存に失敗しました。");
       }
     } catch {
-      setErrorMsg("設定の保存に失敗しました。");
+      showToast("error", "設定の保存に失敗しました。");
     }
   };
 
@@ -438,27 +506,28 @@ export default function HomeReceiptApp() {
       Boolean(config.notion_token.trim()) || config.notion_token_configured;
 
     if (!hasToken) {
-      setNotionStatusMsg(
-        "エラー: Notion Integration Tokenを入力するか .env に設定してください。"
+      showToast(
+        "error",
+        "Notion Integration Tokenを入力するか .env に設定してください。"
       );
       return;
     }
     if (isMonthly && !config.notion_parent_page_id) {
-      setNotionStatusMsg(
-        "エラー: 月別データベースを作成するNotion親ページID（またはリンク）を入力してください。"
+      showToast(
+        "error",
+        "月別データベースを作成するNotion親ページID（またはリンク）を入力してください。"
       );
       return;
     }
     if (!isMonthly && !config.notion_database_id) {
-      setNotionStatusMsg(
-        "エラー: Notion Database ID（またはリンク）を入力してください。"
+      showToast(
+        "error",
+        "Notion Database ID（またはリンク）を入力してください。"
       );
       return;
     }
 
     setIsTestingNotion(true);
-    setNotionStatusMsg(null);
-    setNotionTestedUrl(null);
     try {
       const res = await fetch("/api/notion/inspect", {
         method: "POST",
@@ -477,17 +546,20 @@ export default function HomeReceiptApp() {
         const createdBadge = data.created_new
           ? "新規DB作成完了"
           : "既存DB確認＆スキーマ同期完了";
-        setNotionStatusMsg(
-          `接続成功！ [${data.title}] （${createdBadge} · スキーマ: ${cols}）`
+        showToast(
+          "success",
+          `接続成功！ [${data.title}] （${createdBadge} · スキーマ: ${cols}）`,
+          data.url
+            ? { actionLabel: "Notionで開く", actionHref: data.url }
+            : undefined
         );
-        setNotionTestedUrl(data.url || null);
         fetchInitialData();
       } else {
-        setNotionStatusMsg(`失敗: ${data.error}`);
+        showToast("error", `Notion接続失敗: ${data.error}`);
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : "通信エラー";
-      setNotionStatusMsg(`エラー: ${message}`);
+      showToast("error", `Notion接続エラー: ${message}`);
     } finally {
       setIsTestingNotion(false);
     }
@@ -501,9 +573,10 @@ export default function HomeReceiptApp() {
       if (res.ok) {
         const data = await res.json();
         setHistory(data.history || []);
+        showToast("info", "履歴を削除しました。");
       }
     } catch {
-      // ignore
+      showToast("error", "履歴の削除に失敗しました。");
     }
   };
 
@@ -677,32 +750,6 @@ export default function HomeReceiptApp() {
               に <code className="px-1 py-0.5 rounded bg-slate-950">GEMINI_API_KEY=あなたのAPIキー</code>{" "}
               を保存してサーバーを再起動してください。
             </div>
-          </div>
-        )}
-
-        {/* Global Alerts */}
-        {errorMsg && (
-          <div className="mb-5 p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-200 flex items-start gap-3">
-            <AlertCircle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
-            <div className="text-sm flex-1">{errorMsg}</div>
-          </div>
-        )}
-        {successMsg && (
-          <div className="mb-5 p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-start gap-3 flex-1">
-              <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
-              <div className="text-sm">{successMsg}</div>
-            </div>
-            {savedNotionUrl && (
-              <a
-                href={savedNotionUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="text-xs px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 font-medium flex items-center gap-1.5 shrink-0"
-              >
-                Notionで開く <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            )}
           </div>
         )}
 
@@ -1185,14 +1232,14 @@ export default function HomeReceiptApp() {
             setConfig={setConfig}
             notionTargets={notionTargets}
             isTestingNotion={isTestingNotion}
-            notionStatusMsg={notionStatusMsg}
-            notionTestedUrl={notionTestedUrl}
             onSaveConfig={handleSaveConfig}
             onTestAndSetupNotion={handleTestAndSetupNotion}
             onRefreshNotionTargets={fetchNotionTargets}
           />
         )}
       </main>
+
+      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }

@@ -4,7 +4,6 @@ import React, { useState } from "react";
 import {
   CheckCircle2,
   Database,
-  ExternalLink,
   KeyRound,
   Loader2,
   RefreshCw,
@@ -22,8 +21,6 @@ interface SettingsTabProps {
     databases: NotionTargetItem[];
   };
   isTestingNotion: boolean;
-  notionStatusMsg: string | null;
-  notionTestedUrl: string | null;
   onSaveConfig: (updatedCfg?: Partial<PublicAppConfig>) => Promise<void>;
   onTestAndSetupNotion: () => Promise<void>;
   onRefreshNotionTargets: () => Promise<void>;
@@ -34,8 +31,6 @@ export function SettingsTab({
   setConfig,
   notionTargets,
   isTestingNotion,
-  notionStatusMsg,
-  notionTestedUrl,
   onSaveConfig,
   onTestAndSetupNotion,
   onRefreshNotionTargets,
@@ -290,22 +285,6 @@ export function SettingsTab({
               </div>
             </div>
           )}
-
-        {notionStatusMsg && (
-          <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-indigo-300 flex flex-wrap items-center justify-between gap-2">
-            <span>{notionStatusMsg}</span>
-            {notionTestedUrl && (
-              <a
-                href={notionTestedUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="text-emerald-400 hover:underline flex items-center gap-1 shrink-0"
-              >
-                Notionで開く <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            )}
-          </div>
-        )}
 
         <div className="flex flex-wrap gap-3">
           <button
