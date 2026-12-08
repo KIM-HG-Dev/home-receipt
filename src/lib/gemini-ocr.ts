@@ -224,6 +224,114 @@ const TEN_PERCENT_CATEGORIES = new Set([
   "衣服・美容",
 ]);
 
+const FALLBACK_MODELS = [
+  "gemini-3.8-flash",
+  "gemini-3.6-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-2.5-flash",
+];
+
+function isModelNotFoundError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.includes("404") || msg.includes("NOT_FOUND") || msg.includes("not found");
+}
+
+function isRetryableGeminiError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes("503") ||
+    msg.includes("UNAVAILABLE") ||
+    msg.includes("overloaded") ||
+    msg.includes("high demand") ||
+    msg.includes("429") ||
+    msg.includes("RESOURCE_EXHAUSTED")
+  );
+}
+
+function formatGeminiError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  try {
+    const parsed = JSON.parse(raw) as {
+      error?: { code?: number; message?: string; status?: string };
+    };
+    if (parsed.error?.message) {
+      const code = parsed.error.code ? `[${parsed.error.code}] ` : "";
+      return `${code}${parsed.error.message}`;
+    }
+  } catch {
+    // not raw JSON
+  }
+  return raw;
+}
+
+async function callGeminiWithRetryAndFallback(params: {
+  ai: GoogleGenAI;
+  primaryModel: string;
+  base64Image: string;
+  mimeType: string;
+  prompt: string;
+}): Promise<{ text: string; usedModel: string }> {
+  const { ai, primaryModel, base64Image, mimeType, prompt } = params;
+
+  // Build ordered candidate list: primary model first, then fallback Flash models
+  const candidates = [
+    primaryModel,
+    ...FALLBACK_MODELS.filter((m) => m !== primaryModel),
+  ];
+
+  let lastError: unknown = null;
+
+  for (let cIdx = 0; cIdx < candidates.length; cIdx++) {
+    const currentModel = candidates[cIdx];
+    const maxAttempts = cIdx === 0 ? 2 : 1;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const response = await ai.models.generateContent({
+          model: currentModel,
+          contents: [
+            {
+              inlineData: {
+                mimeType: mimeType || "image/jpeg",
+                data: base64Image,
+              },
+            },
+            { text: prompt },
+          ],
+          config: {
+            responseMimeType: "application/json",
+            temperature: 0.1,
+          },
+        });
+
+        const text = response.text || "";
+        if (!text.trim()) {
+          throw new Error("Gemini API から応答テキストを取得できませんでした。");
+        }
+        return { text, usedModel: currentModel };
+      } catch (err) {
+        lastError = err;
+        const retryable = isRetryableGeminiError(err);
+        const notFound = isModelNotFoundError(err);
+        if (!retryable && !notFound) {
+          throw new Error(formatGeminiError(err));
+        }
+        if (notFound) {
+          // Move immediately to next fallback model without retrying same model
+          break;
+        }
+        if (attempt < maxAttempts) {
+          await new Promise((r) => setTimeout(r, 1200 * attempt));
+        }
+      }
+    }
+  }
+
+  throw new Error(
+    `Gemini API サーバーが混雑しています（503）。少し時間を置いて再試行してください。詳細: ${formatGeminiError(lastError)}`
+  );
+}
+
 export async function extractReceiptWithGemini(params: {
   apiKey: string;
   modelId: string;
@@ -246,27 +354,13 @@ export async function extractReceiptWithGemini(params: {
   const prompt = buildPrompt(categories, categoryRules, todayStr);
 
   const ai = new GoogleGenAI({ apiKey });
-  const response = await ai.models.generateContent({
-    model: modelId,
-    contents: [
-      {
-        inlineData: {
-          mimeType: mimeType || "image/jpeg",
-          data: imageBuffer.toString("base64"),
-        },
-      },
-      { text: prompt },
-    ],
-    config: {
-      responseMimeType: "application/json",
-      temperature: 0.1,
-    },
+  const { text: rawOutput, usedModel } = await callGeminiWithRetryAndFallback({
+    ai,
+    primaryModel: modelId,
+    base64Image: imageBuffer.toString("base64"),
+    mimeType: mimeType || "image/jpeg",
+    prompt,
   });
-
-  const rawOutput = response.text || "";
-  if (!rawOutput.trim()) {
-    throw new Error("Gemini API から応答テキストを取得できませんでした。");
-  }
 
   const parsed = parseJsonFromText(rawOutput);
   const rawItems = Array.isArray(parsed.items)
@@ -452,6 +546,6 @@ export async function extractReceiptWithGemini(params: {
     items: normalizedItems,
     raw_output: rawOutput,
     elapsed_seconds: elapsedSeconds,
-    model_id: modelId,
+    model_id: usedModel,
   };
 }
